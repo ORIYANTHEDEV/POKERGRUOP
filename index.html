@@ -61,6 +61,7 @@ button.ghost{background:#ffffff0a}
 #lobby .or{color:#dcebe4}
 #add{flex-wrap:wrap}#add button{flex:1 0 100%}
 #end>div{background:var(--card);border-radius:12px;padding:10px 14px;margin-bottom:6px}
+#clock{position:fixed;z-index:20;bottom:0;inset-inline:0;padding:18px 16px calc(18px + env(safe-area-inset-bottom,0px));text-align:center;font-size:1.8rem;font-weight:800;background:#f3d48a;color:#241703}
 </style>
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
@@ -92,6 +93,7 @@ button.ghost{background:#ffffff0a}
 <div id="end"></div>
 <p><button class="ghost" id="leave">יציאה מהשולחן</button></p>
 </div>
+<div id="clock" role="status" hidden></div>
 </main>
 <script>
 let FB,uid,ownerId,editKey='',ps=[],code='',mine=false,sel=-1,db=null,unsub=null,chain=Promise.resolve(),timer;
@@ -119,6 +121,10 @@ function detail(){
   const box=$('detail');box.replaceChildren();const p=ps[sel];if(!p)return;
   const d=el('div','','p');
   d.append(el('div',p.name,'name'),el('div','סה״כ טעינות: '+money(sum(p.buys))),el('small','פירוט: '+p.buys.map(money).join(', ')));
+  const left=5-(p.tb||0),tb=el('button',left?'⏱ Time Bank (נשארו '+left+')':'⏱ נגמר ה-Time Bank');
+  tb.disabled=!mine||!left;
+  tb.onclick=()=>{if(ps.some(x=>x.tbEnd>Date.now()))return;p.tb=(p.tb||0)+1;p.tbEnd=Date.now()+30000;save();render();tick()};
+  d.append(el('div','Time Bank: '+left+' מתוך 5'),tb);
   if(!mine){if(p.out!=null)d.append(el('div','בסוף: '+money(p.out)));box.append(d);return}
   const f=el('form','','row'),inp=el('input');
   inp.type='number';inp.min=1;inp.step='any';inp.required=true;inp.placeholder='טעינה נוספת';
@@ -201,6 +207,13 @@ async function open(c){
 }
 function close(){unsub&&unsub();unsub=null;put('pk-last','');$('table').hidden=true;$('lobby').hidden=false;msg('')}
 $('leave').onclick=close;
+let running=false;
+function tick(){
+  const p=code&&!$('table').hidden&&ps.find(x=>x.tbEnd>Date.now()),box=$('clock');
+  if(p){running=true;box.hidden=false;box.textContent=p.name+' · '+Math.min(30,Math.ceil((p.tbEnd-Date.now())/1000))+' שניות'}
+  else if(running){running=false;box.textContent='הזמן נגמר!';navigator.vibrate?.(500);setTimeout(()=>{if(!running)box.hidden=true},3000)}
+}
+setInterval(tick,250);
 $('unlock').onsubmit=async e=>{e.preventDefault();
   try{await FB.F.setDoc(FB.F.doc(FB.fs,'tables',code,'editors',uid),{key:$('key').value.trim().toUpperCase()});mine=true;msg('');show()}
   catch(x){msg('קוד העריכה לא נכון.')}
