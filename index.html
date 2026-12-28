@@ -61,7 +61,12 @@ button.ghost{background:#ffffff0a}
 #lobby .or{color:#dcebe4}
 #add{flex-wrap:wrap}#add button{flex:1 0 100%}
 #end>div{background:var(--card);border-radius:12px;padding:10px 14px;margin-bottom:6px}
-#clock{position:fixed;z-index:20;bottom:0;inset-inline:0;padding:18px 16px calc(18px + env(safe-area-inset-bottom,0px));text-align:center;font-size:1.8rem;font-weight:800;background:#f3d48a;color:#241703}
+#clock{position:fixed;z-index:20;left:50%;bottom:calc(16px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);pointer-events:none;text-align:center;background:#07120eee;color:#fff;border-radius:24px;padding:16px 24px;box-shadow:0 12px 40px #000a;font-weight:800;font-size:1.2rem}
+#dial{--c:#35d39a;position:relative;width:150px;height:150px;margin:0 auto 8px;border-radius:50%;background:conic-gradient(var(--c) var(--d),#ffffff1f 0);display:grid;place-items:center}
+#dial::before{content:"";position:absolute;inset:14px;border-radius:50%;background:#07120e}
+#hand{position:absolute;bottom:50%;left:calc(50% - 2px);width:4px;height:66px;border-radius:2px;background:var(--c);transform-origin:50% 100%}
+#sec{position:relative;font-size:3rem;text-shadow:0 0 8px #07120e,0 0 8px #07120e}
+.hurry #dial{--c:#ff5c6f;animation:beat 1s infinite}@keyframes beat{50%{transform:scale(1.06)}}
 </style>
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
@@ -93,10 +98,10 @@ button.ghost{background:#ffffff0a}
 <div id="end"></div>
 <p><button class="ghost" id="leave">יציאה מהשולחן</button></p>
 </div>
-<div id="clock" role="status" hidden></div>
+<div id="clock" hidden><div id="dial"><i id="hand"></i><b id="sec"></b></div><div id="who" role="status"></div></div>
 </main>
 <script>
-let FB,uid,ownerId,editKey='',ps=[],code='',mine=false,sel=-1,db=null,unsub=null,chain=Promise.resolve(),timer;
+let used={},tbt=null,FB,uid,ownerId,editKey='',ps=[],code='',mine=false,sel=-1,db=null,unsub=null,chain=Promise.resolve(),timer;
 const $=id=>document.getElementById(id);
 const r=n=>Math.round(n*100)/100;
 const money=n=>'₪'+r(n).toLocaleString('he-IL');
@@ -121,10 +126,9 @@ function detail(){
   const box=$('detail');box.replaceChildren();const p=ps[sel];if(!p)return;
   const d=el('div','','p');
   d.append(el('div',p.name,'name'),el('div','סה״כ טעינות: '+money(sum(p.buys))),el('small','פירוט: '+p.buys.map(money).join(', ')));
-  const left=5-(p.tb||0),tb=el('button',left?'⏱ Time Bank (נשארו '+left+')':'⏱ נגמר ה-Time Bank');
-  tb.disabled=!mine||!left;
-  tb.onclick=()=>{if(ps.some(x=>x.tbEnd>Date.now()))return;p.tb=(p.tb||0)+1;p.tbEnd=Date.now()+30000;save();render();tick()};
-  d.append(el('div','Time Bank: '+left+' מתוך 5'),tb);
+  const left=Math.max(0,5-(used[p.name]||0)),tb=el('button',left?'⏱ Time Bank (נשארו '+left+')':'⏱ נגמר ה-Time Bank');
+  tb.disabled=!left;tb.onclick=()=>startTime(p.name);
+  d.append(tb);
   if(!mine){if(p.out!=null)d.append(el('div','בסוף: '+money(p.out)));box.append(d);return}
   const f=el('form','','row'),inp=el('input');
   inp.type='number';inp.min=1;inp.step='any';inp.required=true;inp.placeholder='טעינה נוספת';
@@ -201,19 +205,29 @@ async function open(c){
     if(!first&&snap.metadata?.hasPendingWrites)return;
     const f=document.activeElement,list=()=>[...document.querySelectorAll('#detail input,#pays input,#join input')],i=list().indexOf(f),v=f?.value;
     first=false;ownerId=snap.data().owner;mine=editor||ownerId===uid;
-    if(ownerId===uid&&!editKey)FB.F.getDoc(FB.F.doc(FB.fs,'keys',c)).then(k=>{editKey=k.data()?.key||'';perms()});ps=JSON.parse(JSON.stringify(snap.data().players||[]));put('pk-last',c);msg('');show();
+    if(ownerId===uid&&!editKey)FB.F.getDoc(FB.F.doc(FB.fs,'keys',c)).then(k=>{editKey=k.data()?.key||'';perms()});ps=JSON.parse(JSON.stringify(snap.data().players||[]));used=snap.data().used||{};tbt=snap.data().timer||null;put('pk-last',c);msg('');show();
     if(i>=0){const n=list()[i];if(n){n.value=v;n.focus()}}
   },()=>{clearTimeout(wait);msg('לא הצלחתי לטעון את השולחן.')});
 }
 function close(){unsub&&unsub();unsub=null;put('pk-last','');$('table').hidden=true;$('lobby').hidden=false;msg('')}
 $('leave').onclick=close;
-let running=false;
-function tick(){
-  const p=code&&!$('table').hidden&&ps.find(x=>x.tbEnd>Date.now()),box=$('clock');
-  if(p){running=true;box.hidden=false;box.textContent=p.name+' · '+Math.min(30,Math.ceil((p.tbEnd-Date.now())/1000))+' שניות'}
-  else if(running){running=false;box.textContent='הזמן נגמר!';navigator.vibrate?.(500);setTimeout(()=>{if(!running)box.hidden=true},3000)}
+let running=false,hideAt=0;
+async function startTime(name){
+  if(tbt&&tbt.end>Date.now())return;
+  const n=(used[name]||0)+1;if(n>5)return;
+  used={...used,[name]:n};tbt={name,end:Date.now()+30000};render();tick();
+  try{await db.doc('tables/'+code).set({timer:tbt,used:{[name]:n}})}catch(e){msg('ה-Time Bank לא נשמר. בדקו את ה-Rules ב-Firebase.')}
 }
-setInterval(tick,250);
+function tick(){
+  const box=$('clock'),ms=tbt&&!$('table').hidden?tbt.end-Date.now():0;
+  if(ms>0){running=true;box.hidden=false;
+    const sec=Math.min(30,Math.ceil(ms/1000)),deg=Math.min(360,ms/30000*360);
+    $('dial').style.setProperty('--d',deg+'deg');$('hand').style.transform='rotate('+deg+'deg)';
+    $('sec').textContent=sec;$('who').textContent=tbt.name;box.classList.toggle('hurry',sec<=10)}
+  else if(running){running=false;hideAt=Date.now()+2500;$('sec').textContent='0';$('who').textContent='הזמן נגמר!';$('dial').style.setProperty('--d','0deg');navigator.vibrate?.(500)}
+  else if(Date.now()>hideAt||$('table').hidden)box.hidden=true;
+}
+setInterval(tick,50);
 $('unlock').onsubmit=async e=>{e.preventDefault();
   try{await FB.F.setDoc(FB.F.doc(FB.fs,'tables',code,'editors',uid),{key:$('key').value.trim().toUpperCase()});mine=true;msg('');show()}
   catch(x){msg('קוד העריכה לא נכון.')}
@@ -241,7 +255,7 @@ $('create').onclick=async()=>{
     const {user}=await U.signInAnonymously(U.getAuth(app)),fs=F.getFirestore(app);
     uid=user.uid;FB={F,fs};
     db={doc:p=>{const d=F.doc(fs,p);return{
-      set:data=>F.setDoc(d,data),
+      set:data=>F.setDoc(d,data,{merge:true}),
       onSnapshot:(ok,err)=>F.onSnapshot(d,x=>ok({exists:x.exists(),data:()=>x.data(),metadata:x.metadata}),err)}}};
   }catch(e){console.error(e)}
   if(!db){msg('אין חיבור לנתונים המשותפים. בדקו את האינטרנט ורעננו את הדף.');return}
